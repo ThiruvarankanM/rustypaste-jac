@@ -174,16 +174,34 @@ impl answer(h: any) {
     headers: dict[str, str] = {str(k).lower(): str(v) for (k, v) in h.headers.items()};
     parts = u.path.strip("/").split("/");
     method = "GET" if h.command == "HEAD" else h.command;
-    handle = served["handle"];
+    client = h.client_address[0];
     for r in served["routes"] {
         got = route_args(r, method, parts);
         if got is None {
             continue;
         }
         vals: dict[str, any] = dict(got);
-        if "multipart/form-data" in headers.get("content-type", "") {
-            part = multipart(headers.get("content-type", ""), raw);
-            if not part {
+        vals["query"] = json.dumps({k: v[0] for (k, v) in urllib.parse.parse_qs(u.query).items()});
+        if "kind" not in r.args {
+            write(h, call_route(r, vals, headers, client));
+            return;
+        }
+        ctype = headers.get("content-type", "");
+        if not ctype {
+            write(h, fail(400, "", "Could not find Content-Type header"));
+            return;
+        }
+        if not ctype.lower().startswith("multipart/") {
+            write(h, fail(415, "", "Parsed Content-Type did not have 'multipart' top-level media type"));
+            return;
+        }
+        fields = multipart(ctype, raw);
+        if not fields {
+            fields = [{"kind": "", "name": "", "data": b""}];
+        }
+        out = b"";
+        for part in fields {
+            if part["kind"] not in ["", "file", "oneshot", "url", "oneshot_url"] {
                 write(h, fail(400, "", "invalid form field"));
                 return;
             }
@@ -194,62 +212,49 @@ impl answer(h: any) {
             if part["kind"] in ["url", "oneshot_url"] {
                 vals["text"] = part["data"].decode("utf-8", "replace");
             } elif part["data"] {
-                vals["file"] = keep_file(
-                    part["data"], "application/octet-stream", r.target, h.client_address[0]
-                );
+                vals["file"] = keep_file(part["data"], "application/octet-stream", r.target, client);
+                if "rejected" in vals["file"] {
+                    write(h, reply(413, "", b"upload limit exceeded"));
+                    return;
+                }
             }
+            resp = call_route(r, vals, headers, client);
+            if resp.status != 200 {
+                write(h, resp);
+                return;
+            }
+            out += resp.body;
         }
-        try {
-            vals["body"] = json.dumps(
-                body_of(
-                    headers.get("content-type", ""),
-                    raw if "multipart" not in headers.get("content-type", "") else b"",
-                ),
-            );
-        } except ValueError {
-            write(h, fail(400, "Bad Request", "invalid request body"));
-            return;
-        }
-        vals["query"] = json.dumps({k: v[0] for (k, v) in urllib.parse.parse_qs(u.query).items()});
-        vals["path"] = u.path;
-        cred = credentials(headers, u.query);
-        vals["key"] = cred["key"];
-        vals["basic"] = cred["basic"];
-        args = {
-            a.split("=")[0].strip(): vals.get(a.strip(), None)
-                if "=" not in a
-                else arg_value(a, vals, headers)[1]
-            for a in r.args
-        };
-        fwd: dict[str, str] = dict(headers);
-        fwd["content-type"] = "application/json";
-        if cred["key"] {
-            fwd["x-gotify-key"] = cred["key"];
-        }
-        req = Request(
-            method="POST",
-            path="/__jac/call/" + "/".join(r.target.split(".")),
-            query="",
-            headers=fwd,
-            body=json.dumps({"args": args}).encode(),
-            client=h.client_address[0],
-        );
-        write(h, unwrap(handle(req)));
+        write(h, reply(200, "", out));
         return;
     }
     if not u.path.startswith("/__jac") {
-        write(h, fail(404, "Not Found", "page not found"));
+        known = any(route_args(r, r.method, parts) is not None for r in served["routes"]);
+        write(h, reply(405 if known else 404, "", b""));
         return;
     }
+    req = Request(method=h.command, path=u.path, query=u.query, headers=headers, body=raw, client=client);
+    write(h, served["handle"](req));
+}
+
+impl call_route(r: Route, vals: dict[str, any], headers: dict[str, str], client: str) -> Response {
+    args = {
+        a.split("=")[0].strip(): vals.get(a.strip(), None)
+            if "=" not in a
+            else arg_value(a, vals, headers)[1]
+        for a in r.args
+    };
+    fwd: dict[str, str] = dict(headers);
+    fwd["content-type"] = "application/json";
     req = Request(
-        method=h.command,
-        path=u.path,
-        query=u.query,
-        headers=headers,
-        body=raw,
-        client=h.client_address[0],
+        method="POST",
+        path="/__jac/call/" + "/".join(r.target.split(".")),
+        query="",
+        headers=fwd,
+        body=json.dumps({"args": args}).encode(),
+        client=client,
     );
-    write(h, handle(req));
+    return unwrap(served["handle"](req));
 }
 
 impl unwrap(resp: Response) -> Response {
@@ -294,6 +299,9 @@ impl unwrap(resp: Response) -> Response {
         r = fail(429, "Too Many Requests", str(env.get("detail", "")));
         r.headers = {k: v for (k, v) in (resp.headers or {}).items() if k.lower() == "retry-after"};
         return r;
+    }
+    if env.get("kind") == "rejected" and "more than" in str(env.get("detail", "")) {
+        return reply(413, "", b"upload limit exceeded");
     }
     if env.get("kind") == "rejected" {
         return fail(
@@ -341,21 +349,22 @@ impl write(h: any, resp: Response) {
     }
 }
 
-impl multipart(ctype: str, raw: bytes) -> dict[str, any] {
+impl multipart(ctype: str, raw: bytes) -> list[dict[str, any]] {
     msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
         b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + raw
     );
+    out: list[dict[str, any]] = [];
     for part in msg.walk() {
-        name = part.get_param("name", header="content-disposition") or "";
-        if name in ["file", "oneshot", "url", "oneshot_url"] {
-            return {
-                "kind": name,
-                "name": part.get_filename() or "",
-                "data": part.get_payload(decode=True) or b"",
-            };
+        if part.is_multipart() {
+            continue;
         }
+        out.append({
+            "kind": part.get_param("name", header="content-disposition") or "",
+            "name": part.get_filename() or "",
+            "data": part.get_payload(decode=True) or b"",
+        });
     }
-    return {};
+    return out;
 }
 
 impl call_jac(method: str, path: str, query: str, body: bytes, client: str) -> any {
@@ -373,7 +382,8 @@ impl call_jac(method: str, path: str, query: str, body: bytes, client: str) -> a
             client=client,
         ),
     );
-    return json.loads(got.body.decode()).get("data");
+    env = json.loads(got.body.decode());
+    return env.get("data") if env.get("ok") else {"rejected": env.get("detail", "")};
 }
 
 impl keep_file(data: bytes, ctype: str, target: str, client: str) -> dict[str, any] {
@@ -381,6 +391,9 @@ impl keep_file(data: bytes, ctype: str, target: str, client: str) -> dict[str, a
     began = call_jac(
         "POST", "/__jac/files", q, json.dumps({"size": len(data), "ctype": ctype}).encode(), client
     );
+    if "rejected" in began {
+        return began;
+    }
     fid = began["id"];
     piece = int(began["piece"]);
     at = 0;

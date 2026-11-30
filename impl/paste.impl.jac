@@ -24,31 +24,60 @@ impl find(name: str) -> Paste | None {
     return None;
 }
 
-impl humantime(s: str) -> int {
-    units = {
-        "ms": 0.001,
-        "s": 1,
-        "sec": 1,
-        "m": 60,
-        "min": 60,
-        "mins": 60,
-        "h": 3600,
-        "hr": 3600,
-        "hour": 3600,
-        "hours": 3600,
-        "d": 86400,
-        "day": 86400,
-        "days": 86400,
-        "w": 604800,
-    };
+impl humantime(s: str) -> tuple[int, str] {
     total = 0.0;
-    for (n, u) in re.findall(r"(\d+)\s*([a-z]+)", s.lower()) {
-        if u not in units {
-            return -1;
+    i = 0;
+    while i < len(s) {
+        while i < len(s) and s[i].isspace() {
+            i += 1;
         }
-        total += int(n) * units[u];
+        if i >= len(s) {
+            break;
+        }
+        j = i;
+        while j < len(s) and s[j].isdigit() {
+            j += 1;
+        }
+        if j == i {
+            return (-1, "expected number at " + str(i));
+        }
+        k = j;
+        while k < len(s) and s[k].isspace() {
+            k += 1;
+        }
+        m = k;
+        while m < len(s) and (s[m].isalpha() or s[m] == "µ") {
+            m += 1;
+        }
+        unit = s[k:m];
+        if not unit {
+            return (-1, "time unit needed, for example " + s[i:j] + "sec or " + s[i:j] + "ms");
+        }
+        if unit not in units {
+            return (
+                -1,
+                "unknown time unit \"" + unit + "\", supported units: ns, us/µs, ms, sec, min, hours, days, weeks, months, years (and few variations)",
+            );
+        }
+        total += int(s[i:j]) * units[unit];
+        i = m;
     }
-    return int(total * 1000) if total else -1;
+    return (int(total * 1000), "");
+}
+
+impl sniff(data: bytes) -> tuple[str, str] {
+    for (sig, at, m, ext) in magic {
+        if data[at:at + len(sig)] == sig {
+            return (m, ext);
+        }
+    }
+    return ("", "");
+}
+
+impl extension(name: str) -> str {
+    bits = name.split(".");
+    start = 2 if bits[0] == "" else 1;
+    return bits[-1] if len(bits) > start else "";
 }
 
 impl mime_of(name: str) -> str {
@@ -57,7 +86,15 @@ impl mime_of(name: str) -> str {
             return m;
         }
     }
-    return "application/octet-stream";
+    ext = extension(name);
+    return (mimetypes.guess_type("x." + ext)[0] if ext else None) or "application/octet-stream";
+}
+
+impl text_like(m: str) -> bool {
+    return m.startswith("text/")
+        or m.endswith("+xml")
+        or m.endswith("+json")
+        or m in ["application/toml", "application/yaml", "application/x-yaml", "application/javascript", "application/ecmascript", "application/json", "application/x-www-form-urlencoded", "application/x-javascript", "application/xml"];
 }
 
 impl index -> Reply {
@@ -105,48 +142,65 @@ impl upload(
     expire: str,
     filename: str,
     auth: str,
-    host: str,
+    host: str
 ) -> Reply {
     if not allowed(auth, auth_tokens) {
         return say(401, "unauthorized\n");
     }
-    if not kind {
-        return say(400, "invalid form field");
-    }
     expires_ms = 0;
-    if expire {
-        d = humantime(expire);
-        if d < 0 {
-            return say(400, "invalid expire header");
+    if expire.strip() {
+        (d, err) = humantime(expire.strip());
+        if err {
+            return say(500, err);
         }
         expires_ms = int(time.time() * 1000) + d;
+    }
+    if not kind {
+        return Reply(status=200, body="", ctype="");
+    }
+    header = filename.strip() if filename.strip().isascii() else "";
+    if header {
+        joined = posixpath.normpath(posixpath.join("/base", header));
+        if not joined.startswith("/base/") {
+            return say(500, header + " is outside of the base directory");
+        }
+        header = joined[len("/base/"):];
     }
     if kind in ["url", "oneshot_url"] {
         url = text.strip();
         if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:\S+$", url) {
             return say(500, "relative URL without a base");
         }
-        pname = filename or kind;
+        pname = header or kind;
     } else {
         if file is None or file.size == 0 {
             return say(400, "invalid file size");
         }
-        pname = (filename or name or "file").replace(" ", "_");
-        if "." not in pname {
-            pname = pname + ".txt";
-        }
-        if any(mime_of(pname).startswith(b) for b in blacklist) {
+        (m, ext) = sniff(file.read()[:64]);
+        if m and any(m == b or (b.endswith("/") and m.startswith(b)) for b in blacklist) {
             return say(415, "this file type is not permitted");
         }
+        base = posixpath.basename(name) or "file";
+        base = {"-": "stdin", ".": "file"}.get(base, base).replace(" ", "_");
+        if not extension(base) {
+            base = base + "." + (ext or "txt");
+        }
+        pname = header or base;
         url = "";
     }
     if find(pname) is not None {
         return say(409, "file already exists\n");
     }
     root.shared ++> Paste(
-        name=pname, kind=kind, file=file, url=url, expires_ms=expires_ms, created=time.time()
+        name=pname,
+        kind=kind,
+        file=file,
+        url=url,
+        expires_ms=expires_ms,
+        created=time.time(),
     );
-    return Reply(status=200, body="http://" + host + "/" + pname + "\n", ctype="");
+    shown = urllib.parse.quote(pname.replace(" ", "_"), safe="-_.~");
+    return Reply(status=200, body="http://" + host + "/" + shown + "\n", ctype="");
 }
 
 impl serve(file: str, query: str, auth: str) -> Served {
@@ -163,7 +217,7 @@ impl serve(file: str, query: str, auth: str) -> Served {
     m = mime_of(p.name);
     if json.loads(query or "{}").get("download") == "true" {
         m = "application/octet-stream";
-    } elif m == "text/plain" or m.startswith("text/") {
+    } elif text_like(m) {
         m = plain;
     }
     return Served(file_id=p.file.id, ctype=m);

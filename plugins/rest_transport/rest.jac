@@ -76,7 +76,9 @@ def arg_value(spec: str, vals: dict[str, any], headers: dict[str, str]) -> tuple
 
 def answer(h: any);
 
-def multipart(ctype: str, raw: bytes) -> dict[str, any];
+def multipart(ctype: str, raw: bytes) -> list[dict[str, any]];
+
+def call_route(r: Route, vals: dict[str, any], headers: dict[str, str], client: str) -> Response;
 
 def keep_file(data: bytes, ctype: str, target: str, client: str) -> dict[str, any];
 
