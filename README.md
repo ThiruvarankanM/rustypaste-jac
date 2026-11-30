@@ -15,4 +15,6 @@ Features: file / url / oneshot / oneshot_url pastes, `expire` + `filename` heade
 - `plugins/rest_transport` — routes + multipart → `File`
 - `DESIGN.md` — feature → abstraction map
 - `FINDINGS.md` — gaps & issues
-- `proof/` — `compare.py` (35/35 vs real rustypaste), `bench.py`
+- `proof/` — `compare.py` (35/35 vs real rustypaste), `edge.py` (56/56 edge cases + concurrency), `restart.sh`, `bench.py`
+
+Run proof: `proof/restart.sh && python3 proof/edge.py`

@@ -6,6 +6,7 @@ import datetime;
 import mimetypes;
 import posixpath;
 import urllib.parse;
+import threading;
 import from stdjac { remove, sweep }
 
 node Paste {
@@ -30,6 +31,8 @@ obj Reply {
         body: str,
         ctype: str;
 }
+
+glob guard: threading.Lock = threading.Lock();
 
 glob plain: str = "text/plain; charset=utf-8",
      landing: str = open(

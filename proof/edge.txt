@@ -56,7 +56,7 @@ PASS  put not allowed                    ref=(405, '') jac=(405, '')
 PASS  get nested path                    ref=(404, '') jac=(404, '')
 
 -- concurrency --
-localhost:8701: 37 parallel uploads -> codes [200], 40 c*.txt listed, 62 ms | 20 racing same name -> 1 won
-localhost:8702: 37 parallel uploads -> codes [200], 40 c*.txt listed, 58 ms | 20 racing same name -> 1 won
+localhost:8701: 37 parallel uploads -> codes [200], 40 c*.txt listed, 59 ms | 20 racing same name -> 1 won
+localhost:8702: 37 parallel uploads -> codes [200], 40 c*.txt listed, 60 ms | 20 racing same name -> 1 won
 
 56/56 identical

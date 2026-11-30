@@ -188,17 +188,19 @@ impl upload(
         pname = header or base;
         url = "";
     }
-    if find(pname) is not None {
-        return say(409, "file already exists\n");
+    with guard {
+        if find(pname) is not None {
+            return say(409, "file already exists\n");
+        }
+        root.shared ++> Paste(
+            name=pname,
+            kind=kind,
+            file=file,
+            url=url,
+            expires_ms=expires_ms,
+            created=time.time(),
+        );
     }
-    root.shared ++> Paste(
-        name=pname,
-        kind=kind,
-        file=file,
-        url=url,
-        expires_ms=expires_ms,
-        created=time.time(),
-    );
     shown = urllib.parse.quote(pname.replace(" ", "_"), safe="-_.~");
     return Reply(status=200, body="http://" + host + "/" + shown + "\n", ctype="");
 }

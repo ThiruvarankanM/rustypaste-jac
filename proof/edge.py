@@ -1,5 +1,35 @@
-import hashlib, json, re, subprocess, sys, time
+import hashlib, json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
+
+def fixtures():
+    os.makedirs("edge", exist_ok=True)
+    def w(n, b):
+        open(os.path.join("edge", n), "wb").write(b)
+    w("big5m.bin", os.urandom(5 * 1024 * 1024))
+    w("big11m.bin", os.urandom(11 * 1024 * 1024))
+    w("héllo wörld.txt", b"unicode\n")
+    w("日本語.txt", b"cjk\n")
+    w("x;y=z.txt", b"odd\n")
+    w(".hidden", b"hidden\n")
+    w("a" * 200 + ".txt", b"long\n")
+    w("noext_text", b"plain text here\n")
+    w("noext_png", b"\x89PNG\r\n\x1a\n" + b"\0" * 100)
+    w("noext_pdf", b"%PDF-1.4\n%xx\n")
+    w("prog.exe", b"MZ" + b"\0" * 200)
+    w("noext_exe", b"MZ" + b"\0" * 200)
+    w("song.wav", b"RIFF\x24\0\0\0WAVEfmt " + b"\0" * 100)
+    w("song.txt", b"RIFF\x24\0\0\0WAVEfmt " + b"\0" * 100)
+    w("data.json", b'{"a":1}\n')
+    w("page.html", b"<html><body>hi</body></html>\n")
+    w("img.jpg", b"\xff\xd8\xff\xe0" + b"\0" * 100)
+    w("a.txt", b"a\n")
+    w("b.txt", b"b\n")
+    for i in range(40):
+        w(f"c{i}.txt", f"c{i}\n".encode())
+    w("race.txt", b"race\n")
+
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+fixtures()
 
 REF, JAC = "localhost:8701", "localhost:8702"
 T = ["-H", "Authorization: tok"]
