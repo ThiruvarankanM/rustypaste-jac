@@ -2,7 +2,7 @@
 
 Result: **35/35 identical** responses vs real rustypaste 0.18.2 (status, content-type, Location, body) — `proof/compare.txt`.
 Perf (`proof/bench.txt`, curl per request, localhost): upload 12.4 vs 10.5 ms, get 11.9 vs 10.9 ms; RSS 32 MB vs 16 MB.
-Size: app 2 files (~300 lines Jac) + transport plugin reused from gotify-jac (+60 lines for multipart → Files).
+Size: app 2 files (270 lines Jac) + transport plugin reused from gotify-jac (+60 lines for multipart → Files).
 
 ## Abstraction gaps
 | # | Finding | Impact | Workaround |
