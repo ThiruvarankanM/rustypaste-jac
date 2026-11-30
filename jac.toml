@@ -1,0 +1,18 @@
+[project]
+name = "rustypaste"
+
+[packages]
+rest_transport = { path = "plugins/rest_transport" }
+
+[transport]
+plugin = "rest_transport"
+
+[transport.rest_transport]
+routes = [
+    "GET / = api.paste.index",
+    "GET /version = api.paste.version(auth=h.authorization)",
+    "GET /list = api.paste.listing(auth=h.authorization)",
+    "POST / = api.paste.upload(kind, name, file, text, expire=h.expire, filename=h.filename, auth=h.authorization, host=h.host)",
+    "GET /{file} = api.paste.serve(file, query, auth=h.authorization)",
+    "DELETE /{file} = api.paste.drop(file, auth=h.authorization)",
+]

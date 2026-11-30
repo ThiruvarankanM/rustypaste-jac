@@ -1,0 +1,5 @@
+.jac/
+dist/
+__pycache__/
+proof/ref-upload/
+proof/*.log

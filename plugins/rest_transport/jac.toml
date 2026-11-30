@@ -1,0 +1,8 @@
+[project]
+name = "rest_transport"
+kind = "plugin"
+
+[plugin]
+fills = "transport"
+interface_ver = 2
+class = "rest_transport.rest.RestTransport"
